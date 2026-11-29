@@ -268,6 +268,7 @@ textarea {
     border-radius: 1rem;
     background: var(--light-green);
     box-shadow: 0 0.5rem 1.5rem var(--green-shadow);
+    position:relative;
 }
 
 .mini-rename[hidden],
@@ -610,6 +611,7 @@ textarea {
         top: 8rem;
         left: 0.75rem;
         width: min(20rem, calc(100vw - 1.5rem));
+        position:relative;
     }
 
     .mini-actions,
