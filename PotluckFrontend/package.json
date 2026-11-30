@@ -8,10 +8,12 @@
   "main": "server.js",
   "scripts": {
     "dev": "node server.js",
+    "predev": "npm run build",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "prestart": "npm run build"
   },
   "dependencies": {
     "@neon/config": "^1.14.6",

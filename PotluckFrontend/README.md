@@ -37,4 +37,19 @@
 The Express app uses `pg` with Neon's pooled connection string for ordinary
 queries and session storage. The direct connection string is reserved for
 schema changes and other operations that require a persistent PostgreSQL
-session. The app verifies the required tables when it starts.
+session. The app verifies the required tables when it starts locally.
+
+## Deploy to Vercel
+
+1. Import this repository into Vercel and set the project root to
+   `PotluckFrontend`.
+2. Add `SESSION_SECRET` and the Neon pooled `DATABASE_URL` in the Vercel
+   project's Environment Variables for the environments you deploy.
+3. Apply `schema.sql` to the Neon database if it has not already been applied.
+4. Deploy. Vercel runs the Express app exported from `server.js` as a Function.
+   The build creates browser bundles in `public/build`; files in `public` are
+   served as static assets.
+
+The serverless runtime does not run the local database startup check or the
+local expired-session cleanup timer. Database connectivity and tables are
+needed for sign-in, registration, and saved assets.

@@ -2,9 +2,9 @@ import express from 'express';
 import session from 'express-session';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
-import { createServer as createViteServer } from 'vite';
 import { existsSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PostgresSessionStore } from './postgres-session-store.js';
 
@@ -34,9 +34,11 @@ db.on('error', (error) => {
 const sessionStore = new PostgresSessionStore(db);
 
 app.set('view engine', 'ejs');
-app.set('views', './views');
+app.set('views', fileURLToPath(new URL('./views', import.meta.url)));
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '12mb' }));
 app.use(express.urlencoded({ extended: false }));
+app.use(express.static(fileURLToPath(new URL('./public', import.meta.url))));
 app.use(session({
   name: 'potluck.sid',
   secret: process.env.SESSION_SECRET,
@@ -55,11 +57,6 @@ app.use((req, res, next) => {
   res.locals.isLoggedIn = Boolean(req.session.userId);
   res.locals.userName = req.session.userName;
   next();
-});
-
-const vite = await createViteServer({
-  server: { middlewareMode: true },
-  appType: 'custom',
 });
 
 function requireLogin(req, res, next) {
@@ -351,9 +348,7 @@ app.get('/modeller', requireLogin, (req, res) => {
   res.render('modeller', { vite: true, userName: req.session.userName });
 });
 
-app.use(vite.middlewares);
-
-try {
+export async function verifyDatabase() {
   await db.query('SELECT 1');
   const { rows: [schema] } = await db.query(
     "SELECT to_regclass('public.users') AS users, to_regclass('public.assets') AS assets, to_regclass('public.user_sessions') AS user_sessions",
@@ -365,16 +360,26 @@ try {
     throw new Error(`Missing database tables: ${missingTables.join(', ')}. Apply schema.sql before starting the app.`);
   }
   await db.query('SELECT is_public FROM assets LIMIT 0');
-  const sessionCleanup = setInterval(() => {
-    db.query('DELETE FROM user_sessions WHERE expire <= NOW()')
-      .catch((error) => console.error('Unable to remove expired sessions:', error));
-  }, 15 * 60 * 1000);
-  sessionCleanup.unref();
-  app.listen(3000, () => {
-    console.log('App running at http://localhost:3000');
-  });
-} catch (error) {
-  console.error('Could not connect to the Potluck Neon PostgreSQL database:', error);
-  await db.end();
-  process.exitCode = 1;
+}
+
+export default app;
+
+if (!process.env.VERCEL
+  && process.argv[1]
+  && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  try {
+    await verifyDatabase();
+    const sessionCleanup = setInterval(() => {
+      db.query('DELETE FROM user_sessions WHERE expire <= NOW()')
+        .catch((error) => console.error('Unable to remove expired sessions:', error));
+    }, 15 * 60 * 1000);
+    sessionCleanup.unref();
+    app.listen(3000, () => {
+      console.log('App running at http://localhost:3000');
+    });
+  } catch (error) {
+    console.error('Could not connect to the Potluck Neon PostgreSQL database:', error);
+    await db.end();
+    process.exitCode = 1;
+  }
 }
