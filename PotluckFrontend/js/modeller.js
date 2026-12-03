@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { splitGeometryByBrush } from './modeller-geometry.js';
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera( 75, window.innerWidth / window.innerHeight, 0.1, 1000 );
@@ -57,6 +58,10 @@ const loadForm = document.querySelector( '#load-asset-form' );
 const savedAssetSelect = document.querySelector( '#saved-asset-select' );
 const sculptBrushButton = document.querySelector( '#sculpt-brush' );
 const boreBrushButton = document.querySelector( '#bore-brush' );
+const eraseBrushButton = document.querySelector( '#erase-brush' );
+const selectBrushButton = document.querySelector( '#select-brush' );
+const startingShapeSelect = document.querySelector( '#starting-shape' );
+const addShapeButton = document.querySelector( '#add-shape' );
 const brushSizeSlider = document.querySelector( '#brush-size-slider' );
 const brushSizeDisplay = document.querySelector( '#brush-size-display' );
 const sculptStrengthSlider = document.querySelector( '#sculpt-strength-slider' );
@@ -296,8 +301,15 @@ const pointer = new THREE.Vector2();
 let brushRadius = Number( brushSizeSlider.value );
 let sculptStrength = Number( sculptStrengthSlider.value );
 let sculpting = false;
+let selecting = false;
+let movingChunk = null;
+let selectionMesh = null;
+let selectionPoints = [];
+let movePlane = null;
+let moveOffset = null;
 let lastStrokePoint = null;
 let brushMode = 'sculpt';
+let nextShapeX = 2.2;
 const brushScene = new THREE.Scene();
 const brushIndicator = new THREE.Mesh(
   new THREE.RingGeometry( brushRadius * 0.88, brushRadius, 48 ),
@@ -418,10 +430,56 @@ function setBrushMode( mode ) {
   brushMode = mode;
   sculptBrushButton.setAttribute( 'aria-pressed', String( mode === 'sculpt' ) );
   boreBrushButton.setAttribute( 'aria-pressed', String( mode === 'bore' ) );
+  eraseBrushButton.setAttribute( 'aria-pressed', String( mode === 'erase' ) );
+  selectBrushButton.setAttribute( 'aria-pressed', String( mode === 'select' ) );
+  if ( mode === 'erase' ) setStatus( 'Click a model to delete it.' );
+  if ( mode === 'select' ) setStatus( 'Brush over a model to detach a chunk, then drag the chunk to move it.' );
 }
 
 sculptBrushButton.addEventListener( 'click', () => setBrushMode( 'sculpt' ) );
 boreBrushButton.addEventListener( 'click', () => setBrushMode( 'bore' ) );
+eraseBrushButton.addEventListener( 'click', () => setBrushMode( 'erase' ) );
+selectBrushButton.addEventListener( 'click', () => setBrushMode( 'select' ) );
+
+function createStartingShape( shapeName ) {
+  let shapeGeometry;
+  switch ( shapeName ) {
+    case 'box':
+      shapeGeometry = new THREE.BoxGeometry( 1.4, 1.4, 1.4 );
+      break;
+    case 'sphere':
+      shapeGeometry = new THREE.SphereGeometry( 1, 48, 48 );
+      break;
+    case 'oval':
+      shapeGeometry = new THREE.SphereGeometry( 1, 48, 48 );
+      shapeGeometry.scale( 1.3, 0.75, 1 );
+      break;
+    case 'cylinder':
+      shapeGeometry = new THREE.CylinderGeometry( 0.7, 0.7, 1.8, 48 );
+      break;
+    case 'cone':
+      shapeGeometry = new THREE.ConeGeometry( 0.85, 1.8, 48 );
+      break;
+    case 'torus':
+      shapeGeometry = new THREE.TorusGeometry( 0.75, 0.22, 24, 64 );
+      break;
+    default:
+      setStatus( 'Choose a supported starting shape.' );
+      return;
+  }
+
+  const shape = new THREE.Mesh( shapeGeometry, createCavityMaterial( { color: 0xdcdcdc } ) );
+  shape.name = shapeName;
+  shape.userData.startingShape = shapeName;
+  shape.position.x = nextShapeX;
+  nextShapeX = nextShapeX > 0 ? -2.2 : 2.2;
+  shape.castShadow = true;
+  shape.receiveShadow = true;
+  scene.add( shape );
+  setStatus( `${shapeName[ 0 ].toUpperCase()}${shapeName.slice( 1 )} added. Use the Select tool to detach and move a chunk.` );
+}
+
+addShapeButton.addEventListener( 'click', () => createStartingShape( startingShapeSelect.value ) );
 
 renderer.domElement.style.touchAction = 'none';
 renderer.domElement.style.cursor = 'grab';
@@ -434,6 +492,36 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
   updateBrushIndicator( intersection );
   if ( !intersection ) return;
 
+  if ( brushMode === 'erase' ) {
+    intersection.object.parent?.remove( intersection.object );
+    setStatus( 'Model deleted.' );
+    return;
+  }
+
+  if ( brushMode === 'select' ) {
+    if ( intersection.object.userData.detachedChunk ) {
+      movingChunk = intersection.object;
+      movingChunk.updateWorldMatrix( true, false );
+      movePlane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+        camera.getWorldDirection( new THREE.Vector3() ),
+        intersection.point,
+      );
+      moveOffset = movingChunk.getWorldPosition( new THREE.Vector3() ).sub( intersection.point );
+      controls.enabled = false;
+      renderer.domElement.style.cursor = 'grabbing';
+      renderer.domElement.setPointerCapture( event.pointerId );
+      return;
+    }
+
+    selecting = true;
+    selectionMesh = intersection.object;
+    selectionPoints = [ selectionMesh.worldToLocal( intersection.point.clone() ) ];
+    controls.enabled = false;
+    renderer.domElement.style.cursor = 'crosshair';
+    renderer.domElement.setPointerCapture( event.pointerId );
+    return;
+  }
+
   sculpting = true;
   lastStrokePoint = getStrokePoint( intersection, event.clientX, event.clientY );
   controls.enabled = false;
@@ -442,8 +530,33 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
 } );
 
 renderer.domElement.addEventListener( 'pointermove', event => {
-  const intersection = getIntersection( event );
+  const intersection = selecting
+    ? getIntersectionAt( event.clientX, event.clientY, selectionMesh )
+    : getIntersection( event );
   updateBrushIndicator( intersection );
+  if ( movingChunk ) {
+    const bounds = renderer.domElement.getBoundingClientRect();
+    pointer.x = ( ( event.clientX - bounds.left ) / bounds.width ) * 2 - 1;
+    pointer.y = -( ( event.clientY - bounds.top ) / bounds.height ) * 2 + 1;
+    raycaster.setFromCamera( pointer, camera );
+    const destination = raycaster.ray.intersectPlane( movePlane, new THREE.Vector3() );
+    if ( destination ) {
+      destination.add( moveOffset );
+      movingChunk.parent?.worldToLocal( destination );
+      movingChunk.position.copy( destination );
+    }
+    return;
+  }
+  if ( selecting ) {
+    if ( intersection?.object === selectionMesh ) {
+      const localPoint = selectionMesh.worldToLocal( intersection.point.clone() );
+      const previousPoint = selectionPoints[ selectionPoints.length - 1 ];
+      if ( previousPoint.distanceTo( localPoint ) >= brushRadius * 0.3 ) {
+        selectionPoints.push( localPoint );
+      }
+    }
+    return;
+  }
   if ( !sculpting ) return;
   if ( !intersection?.face ) {
     lastStrokePoint = null;
@@ -488,12 +601,45 @@ renderer.domElement.addEventListener( 'pointermove', event => {
 } );
 
 function stopSculpting( event ) {
-  if ( !sculpting ) return;
+  if ( !sculpting && !selecting && !movingChunk ) return;
 
   sculpting = false;
   lastStrokePoint = null;
   controls.enabled = true;
   renderer.domElement.style.cursor = 'grab';
+  if ( selecting ) {
+    selecting = false;
+    if ( selectionMesh.parent ) {
+      const split = splitGeometryByBrush( selectionMesh.geometry, selectionPoints, brushRadius );
+      if ( split ) {
+        const chunk = selectionMesh.clone( false );
+        chunk.geometry = split.selectedGeometry;
+        chunk.material = Array.isArray( selectionMesh.material )
+          ? selectionMesh.material.map( material => material.clone() )
+          : selectionMesh.material.clone();
+        const highlight = material => {
+          if ( material.emissive) material.emissive.set( 0x315b3f );
+          return material;
+        };
+        chunk.material = Array.isArray( chunk.material )
+          ? chunk.material.map( highlight )
+          : highlight( chunk.material );
+        chunk.userData = { ...selectionMesh.userData, detachedChunk: true };
+        chunk.name = `${selectionMesh.name || 'Model'} chunk`;
+        selectionMesh.parent.add( chunk );
+        if ( split.remainingGeometry ) selectionMesh.geometry = split.remainingGeometry;
+        else selectionMesh.parent.remove( selectionMesh );
+        setStatus( 'Chunk detached. Drag it with Select to move it.' );
+      } else {
+        setStatus( 'No faces were inside the selection brush. Try a larger brush.' );
+      }
+    }
+    selectionMesh = null;
+    selectionPoints = [];
+  }
+  movingChunk = null;
+  movePlane = null;
+  moveOffset = null;
   if ( renderer.domElement.hasPointerCapture( event.pointerId ) ) {
     renderer.domElement.releasePointerCapture( event.pointerId );
   }

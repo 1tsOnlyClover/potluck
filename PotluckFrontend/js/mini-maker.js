@@ -51,6 +51,7 @@ const gridSnapToggle = document.querySelector( '#grid-snap-toggle' );
 const objectTools = document.querySelector( '#object-tools' );
 const selectedModelName = document.querySelector( '#selected-model-name' );
 const moveModelButton = document.querySelector( '#move-model' );
+const rotateModelButton = document.querySelector( '#rotate-model' );
 const scaleModelButton = document.querySelector( '#scale-model' );
 const modelScaleSlider = document.querySelector( '#model-scale' );
 const modelScaleValue = document.querySelector( '#model-scale-value' );
@@ -73,6 +74,7 @@ let thumbnailRenderer;
 let gridSnapEnabled = true;
 let selectedModel = null;
 let selectedModelBaseScale = null;
+let transformMode = 'translate';
 let pointerDown = null;
 let activeGalleryMode = 'mine';
 const thumbnailSize = 256;
@@ -354,12 +356,17 @@ function setSelectedModel( model ) {
   modelScaleSlider.value = '100';
   modelScaleValue.value = '100%';
   modelScaleValue.textContent = '100%';
+  moveModelButton.setAttribute( 'aria-pressed', String( transformMode === 'translate' ) );
+  rotateModelButton.setAttribute( 'aria-pressed', String( transformMode === 'rotate' ) );
+  scaleModelButton.setAttribute( 'aria-pressed', String( transformMode === 'scale' ) );
   objectTools.hidden = false;
 }
 
 function setTransformMode( mode ) {
+  transformMode = mode;
   transformControls.setMode( mode );
   moveModelButton.setAttribute( 'aria-pressed', String( mode === 'translate' ) );
+  rotateModelButton.setAttribute( 'aria-pressed', String( mode === 'rotate' ) );
   scaleModelButton.setAttribute( 'aria-pressed', String( mode === 'scale' ) );
 }
 
@@ -406,6 +413,7 @@ renderer.domElement.addEventListener( 'pointerup', event => {
 } );
 
 moveModelButton.addEventListener( 'click', () => setTransformMode( 'translate' ) );
+rotateModelButton.addEventListener( 'click', () => setTransformMode( 'rotate' ) );
 scaleModelButton.addEventListener( 'click', () => setTransformMode( 'scale' ) );
 modelScaleSlider.addEventListener( 'input', () => {
   if ( !selectedModel || !selectedModelBaseScale ) return;

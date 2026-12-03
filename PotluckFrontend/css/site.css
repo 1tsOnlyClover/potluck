@@ -342,6 +342,49 @@ textarea {
     gap: 0.6rem;
 }
 
+.asset-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: min(70vw, 40rem);
+}
+
+.shape-tools {
+    position: fixed;
+    z-index: 2;
+    top: 5.25rem;
+    right: 1.25rem;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.5rem;
+    width: min(19rem, calc(100vw - 2.5rem));
+    padding: 0.75rem;
+    border-radius: 1rem;
+    color: var(--green);
+    background: rgba(232, 239, 223, 0.94);
+    box-shadow: 0 0.5rem 1.5rem var(--green-shadow);
+}
+
+.shape-tools label {
+    grid-column: 1 / -1;
+    font-weight: 700;
+}
+
+.shape-tools select {
+    min-width: 0;
+    padding: 0.55rem;
+    border: 1px solid var(--green);
+    border-radius: 0.75rem;
+    color: var(--green);
+    background: var(--light-green);
+    font: inherit;
+}
+
+.shape-tools button {
+    padding: 0.6rem 0.8rem;
+    border-radius: 0.75rem;
+}
+
 .asset-gallery {
     position: fixed;
     z-index: 3;
@@ -618,6 +661,21 @@ textarea {
     .asset-actions {
         right: 0.75rem;
         bottom: 0.75rem;
+    }
+
+    .asset-actions {
+        max-width: calc(100vw - 1.5rem);
+    }
+
+    .asset-actions button {
+        padding: 0.6rem 0.75rem;
+        font-size: 0.85rem;
+    }
+
+    .shape-tools {
+        top: 5rem;
+        right: 0.5rem;
+        width: min(18rem, calc(100vw - 1rem));
     }
 
     .asset-gallery {

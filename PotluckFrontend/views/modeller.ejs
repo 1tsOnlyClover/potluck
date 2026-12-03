@@ -22,8 +22,22 @@
     <div class="asset-actions" aria-label="Asset actions">
       <button id="sculpt-brush" type="button" aria-pressed="true">Sculpt</button>
       <button id="bore-brush" type="button" aria-pressed="false" title="Drag over the model to carve a rounded cavity inward">Bore</button>
+      <button id="erase-brush" type="button" aria-pressed="false" title="Click a model to delete it">Erase</button>
+      <button id="select-brush" type="button" aria-pressed="false" title="Brush over a model to detach a chunk; drag the chunk to move it">Select</button>
       <button id="save-asset" type="button">Save Asset</button>
       <button id="load-asset" type="button">Load Asset</button>
+    </div>
+    <div class="shape-tools" aria-label="Add a starting shape">
+      <label for="starting-shape">Starting shape</label>
+      <select id="starting-shape">
+        <option value="box">Square / cube</option>
+        <option value="sphere">Sphere</option>
+        <option value="oval">Oval</option>
+        <option value="cylinder">Cylinder</option>
+        <option value="cone">Cone</option>
+        <option value="torus">Ring / torus</option>
+      </select>
+      <button id="add-shape" type="button">Add shape</button>
     </div>
     <section class="brush-settings" aria-label="Brush settings">
       <label for="brush-size-slider">Brush size <output id="brush-size-display" for="brush-size-slider">0.08</output></label>
