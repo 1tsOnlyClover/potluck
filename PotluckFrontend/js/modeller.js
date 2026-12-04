@@ -69,6 +69,7 @@ const sculptStrengthDisplay = document.querySelector( '#sculpt-strength-display'
 let assetName = titleButton.textContent.trim();
 let assetId = null;
 let thumbnailRenderer;
+let defaultModelAvailable = true;
 const thumbnailSize = 256;
 
 function createAssetThumbnail() {
@@ -284,6 +285,7 @@ loadForm.addEventListener( 'submit', async event => {
     scene.clear();
     for ( const child of [ ...loadedScene.children ] ) scene.add( child );
 
+    defaultModelAvailable = false;
     assetId = selectedAsset.id;
     assetName = selectedAsset.name;
     titleButton.textContent = assetName;
@@ -471,8 +473,13 @@ function createStartingShape( shapeName ) {
   const shape = new THREE.Mesh( shapeGeometry, createCavityMaterial( { color: 0xdcdcdc } ) );
   shape.name = shapeName;
   shape.userData.startingShape = shapeName;
-  shape.position.x = nextShapeX;
-  nextShapeX = nextShapeX > 0 ? -2.2 : 2.2;
+  if ( defaultModelAvailable ) {
+    scene.remove( model );
+    defaultModelAvailable = false;
+  } else {
+    shape.position.x = nextShapeX;
+    nextShapeX = nextShapeX > 0 ? -2.2 : 2.2;
+  }
   shape.castShadow = true;
   shape.receiveShadow = true;
   scene.add( shape );
@@ -493,6 +500,7 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
   if ( !intersection ) return;
 
   if ( brushMode === 'erase' ) {
+    if ( intersection.object === model ) defaultModelAvailable = false;
     intersection.object.parent?.remove( intersection.object );
     setStatus( 'Model deleted.' );
     return;

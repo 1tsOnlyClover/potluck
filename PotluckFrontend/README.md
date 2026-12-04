@@ -53,3 +53,8 @@ session. The app verifies the required tables when it starts locally.
 The serverless runtime does not run the local database startup check or the
 local expired-session cleanup timer. Database connectivity and tables are
 needed for sign-in, registration, and saved assets.
+
+Stylesheets are organized by scope: `css/site.css` contains shared styles,
+`css/maker.css` contains shared 3D maker styles, and page-specific styles live
+in `css/index.css`, `css/login-signup.css`, `css/profile.css`,
+`css/mini-maker.css`, and `css/modeller.css`.

@@ -15,9 +15,18 @@ function createGeometry( geometry, triangles ) {
     }
     groupMaterial = triangle.materialIndex;
 
-    for ( const vertexIndex of triangle.vertices ) {
+    for ( let triangleVertex = 0; triangleVertex < triangle.vertices.length; triangleVertex++ ) {
+      const vertexIndex = triangle.vertices[ triangleVertex ];
       for ( const [ name, attribute ] of attributes ) {
         const attributeValues = values.get( name );
+        if ( triangle.cap && name === 'normal' ) {
+          attributeValues.push( ...triangle.cap.normal.toArray() );
+          continue;
+        }
+        if ( triangle.cap && name === 'uv' ) {
+          attributeValues.push( ...triangle.cap.uvs[ triangleVertex ] );
+          continue;
+        }
         for ( let component = 0; component < attribute.itemSize; component++ ) {
           attributeValues.push( attribute.array[ vertexIndex * attribute.itemSize + component ] );
         }
@@ -43,6 +52,126 @@ function createGeometry( geometry, triangles ) {
     result.computeBoundingSphere();
   }
   return result;
+}
+
+function positionKey( position, index ) {
+  return [
+    position.getX( index ),
+    position.getY( index ),
+    position.getZ( index ),
+  ].map( value => Math.abs( value ) < 0.0000005 ? '0' : value.toFixed( 6 ) ).join( ',' );
+}
+
+function createCapTriangles( geometry, triangles ) {
+  const position = geometry.getAttribute( 'position' );
+  const edges = new Map();
+  const pointsByKey = new Map();
+  const addEdge = ( startIndex, endIndex ) => {
+    const start = positionKey( position, startIndex );
+    const end = positionKey( position, endIndex );
+    if ( start === end ) return;
+    pointsByKey.set( start, startIndex );
+    pointsByKey.set( end, endIndex );
+    const key = start < end ? `${start}|${end}` : `${end}|${start}`;
+    const edge = edges.get( key );
+    if ( edge ) edge.count++;
+    else edges.set( key, { start, end, count: 1 } );
+  };
+
+  for ( const triangle of triangles ) {
+    const [ a, b, c ] = triangle.vertices;
+    addEdge( a, b );
+    addEdge( b, c );
+    addEdge( c, a );
+  }
+
+  const boundaryEdges = [ ...edges.values() ].filter( edge => edge.count === 1 );
+  const adjacent = new Map();
+  for ( const edge of boundaryEdges ) {
+    for ( const [ start, end ] of [ [ edge.start, edge.end ], [ edge.end, edge.start ] ] ) {
+      const neighbors = adjacent.get( start ) || [];
+      neighbors.push( end );
+      adjacent.set( start, neighbors );
+    }
+  }
+
+  const usedEdges = new Set();
+  const caps = [];
+  const edgeKey = ( a, b ) => a < b ? `${a}|${b}` : `${b}|${a}`;
+  for ( const [ start, neighbors ] of adjacent ) {
+    if ( neighbors.length !== 2 ) continue;
+    for ( const firstNext of neighbors ) {
+      if ( usedEdges.has( edgeKey( start, firstNext ) ) ) continue;
+
+      const loop = [ start ];
+      let previous = start;
+      let current = firstNext;
+      usedEdges.add( edgeKey( previous, current ) );
+      while ( current !== start && loop.length <= adjacent.size ) {
+        loop.push( current );
+        const nextCandidates = ( adjacent.get( current ) || [] ).filter( next => next !== previous );
+        if ( nextCandidates.length !== 1 ) break;
+        const next = nextCandidates[ 0 ];
+        if ( usedEdges.has( edgeKey( current, next ) ) && next !== start ) break;
+        usedEdges.add( edgeKey( current, next ) );
+        previous = current;
+        current = next;
+      }
+      if ( current !== start || loop.length < 3 ) continue;
+
+      const firstEdge = boundaryEdges.find( edge => edgeKey( edge.start, edge.end ) === edgeKey( loop[ 0 ], loop[ 1 ] ) );
+      if ( firstEdge?.start !== loop[ 0 ] ) loop.splice( 1, loop.length - 1, ...loop.slice( 1 ).reverse() );
+      const vertices = loop.map( key => pointsByKey.get( key ) );
+      const normal = new THREE.Vector3();
+      for ( let i = 0; i < vertices.length; i++ ) {
+        const currentPoint = new THREE.Vector3().fromBufferAttribute( position, vertices[ i ] );
+        const nextPoint = new THREE.Vector3().fromBufferAttribute( position, vertices[ ( i + 1 ) % vertices.length ] );
+        normal.x += ( currentPoint.y - nextPoint.y ) * ( currentPoint.z + nextPoint.z );
+        normal.y += ( currentPoint.z - nextPoint.z ) * ( currentPoint.x + nextPoint.x );
+        normal.z += ( currentPoint.x - nextPoint.x ) * ( currentPoint.y + nextPoint.y );
+      }
+      if ( normal.lengthSq() < 1e-12 ) continue;
+      normal.negate().normalize();
+
+      const axis = Math.abs( normal.y ) < 0.9
+        ? new THREE.Vector3( 0, 1, 0 )
+        : new THREE.Vector3( 1, 0, 0 );
+      const u = new THREE.Vector3().crossVectors( axis, normal ).normalize();
+      const v = new THREE.Vector3().crossVectors( normal, u ).normalize();
+      const origin = new THREE.Vector3().fromBufferAttribute( position, vertices[ 0 ] );
+      const projected = vertices.map( index => {
+        const point = new THREE.Vector3().fromBufferAttribute( position, index ).sub( origin );
+        return new THREE.Vector2( point.dot( u ), point.dot( v ) );
+      } );
+      const faces = THREE.ShapeUtils.triangulateShape( projected, [] );
+      if ( !faces.length ) {
+        for ( let index = 1; index < vertices.length - 1; index++ ) {
+          faces.push( [ 0, index, index + 1 ] );
+        }
+      }
+
+      for ( const face of faces ) {
+        const [ a, b, c ] = face;
+        const winding = projected[ b ].clone().sub( projected[ a ] )
+          .cross( projected[ c ].clone().sub( projected[ a ] ) );
+        const faceVertices = winding >= 0
+          ? [ vertices[ a ], vertices[ b ], vertices[ c ] ]
+          : [ vertices[ a ], vertices[ c ], vertices[ b ] ];
+        caps.push({
+          vertices: faceVertices,
+          materialIndex: 0,
+          cap: {
+            normal,
+            uvs: faceVertices.map( index => {
+              const point = new THREE.Vector3().fromBufferAttribute( position, index ).sub( origin );
+              return [ point.dot( u ), point.dot( v ) ];
+            } ),
+          },
+        });
+      }
+    }
+  }
+  return caps;
 }
 
 export function splitGeometryByBrush( geometry, samples, radius ) {
@@ -79,7 +208,9 @@ export function splitGeometryByBrush( geometry, samples, radius ) {
   if ( !selected.length ) return null;
 
   return {
-    selectedGeometry: createGeometry( geometry, selected ),
-    remainingGeometry: remaining.length ? createGeometry( geometry, remaining ) : null,
+    selectedGeometry: createGeometry( geometry, [ ...selected, ...createCapTriangles( geometry, selected ) ] ),
+    remainingGeometry: remaining.length
+      ? createGeometry( geometry, [ ...remaining, ...createCapTriangles( geometry, remaining ) ] )
+      : null,
   };
 }
