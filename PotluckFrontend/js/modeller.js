@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { splitGeometryByBrush } from './modeller-geometry.js';
+import {
+  clearLegacyChunkSelectionTint,
+  isPointInsideBrush,
+  splitGeometryByBrush,
+} from './modeller-geometry.js';
+import { restoreAssetView, serializeAssetScene } from './modeller-scene.js';
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera( 75, window.innerWidth / window.innerHeight, 0.1, 1000 );
@@ -64,6 +69,7 @@ const startingShapeSelect = document.querySelector( '#starting-shape' );
 const addShapeButton = document.querySelector( '#add-shape' );
 const brushSizeSlider = document.querySelector( '#brush-size-slider' );
 const brushSizeDisplay = document.querySelector( '#brush-size-display' );
+const brushShapeSelect = document.querySelector( '#brush-shape' );
 const sculptStrengthSlider = document.querySelector( '#sculpt-strength-slider' );
 const sculptStrengthDisplay = document.querySelector( '#sculpt-strength-display' );
 let assetName = titleButton.textContent.trim();
@@ -139,23 +145,13 @@ function createCavityMaterial( options ) {
 
 function applyCavityShading( object ) {
   if ( !object.isMesh ) return;
+  clearLegacyChunkSelectionTint( object );
 
   const materials = Array.isArray( object.material ) ? object.material : [ object.material ];
   const shadedMaterials = materials.map( sourceMaterial => {
-    if ( sourceMaterial.isMeshStandardMaterial ) return addCavityShading( sourceMaterial );
-
-    const standardMaterial = createCavityMaterial( {
-      color: sourceMaterial.color,
-      map: sourceMaterial.map,
-      alphaMap: sourceMaterial.alphaMap,
-      side: sourceMaterial.side,
-      vertexColors: sourceMaterial.vertexColors,
-      transparent: sourceMaterial.transparent,
-      opacity: sourceMaterial.opacity,
-      roughness: 0.85,
-    } );
-    sourceMaterial.dispose();
-    return standardMaterial;
+    return sourceMaterial.isMeshStandardMaterial
+      ? addCavityShading( sourceMaterial )
+      : sourceMaterial;
   } );
 
   object.material = Array.isArray( object.material ) ? shadedMaterials : shadedMaterials[ 0 ];
@@ -221,7 +217,7 @@ saveButton.addEventListener( 'click', async () => {
   try {
     const asset = {
       name: assetName,
-      scene: scene.toJSON(),
+      scene: serializeAssetScene( scene, camera, controls ),
       thumbnail: createAssetThumbnail(),
     };
     const response = await fetch( assetId ? `/api/assets/${encodeURIComponent( assetId )}` : '/api/assets', {
@@ -285,6 +281,7 @@ loadForm.addEventListener( 'submit', async event => {
     scene.clear();
     for ( const child of [ ...loadedScene.children ] ) scene.add( child );
 
+    restoreAssetView( loadedScene, camera, controls );
     defaultModelAvailable = false;
     assetId = selectedAsset.id;
     assetName = selectedAsset.name;
@@ -303,6 +300,7 @@ const pointer = new THREE.Vector2();
 let brushRadius = Number( brushSizeSlider.value );
 let sculptStrength = Number( sculptStrengthSlider.value );
 let sculpting = false;
+let activeStrokeMesh = null;
 let selecting = false;
 let movingChunk = null;
 let selectionMesh = null;
@@ -311,16 +309,13 @@ let movePlane = null;
 let moveOffset = null;
 let lastStrokePoint = null;
 let brushMode = 'sculpt';
+let brushShape = brushShapeSelect.value;
 let nextShapeX = 2.2;
 const brushScene = new THREE.Scene();
-const brushIndicator = new THREE.Mesh(
-  new THREE.RingGeometry( brushRadius * 0.88, brushRadius, 48 ),
-  new THREE.MeshBasicMaterial( {
+const brushIndicator = new THREE.LineLoop(
+  createBrushOutline( brushShape, brushRadius ),
+  new THREE.LineBasicMaterial( {
     color: 0xff8c00,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
   } ),
 );
 brushIndicator.visible = false;
@@ -330,8 +325,43 @@ brushSizeSlider.addEventListener( 'input', () => {
   brushRadius = Number( brushSizeSlider.value );
   brushSizeDisplay.value = brushRadius.toFixed( 2 );
   brushIndicator.geometry.dispose();
-  brushIndicator.geometry = new THREE.RingGeometry( brushRadius * 0.88, brushRadius, 48 );
+  brushIndicator.geometry = createBrushOutline( brushShape, brushRadius );
 } );
+
+brushShapeSelect.addEventListener( 'change', () => {
+  brushShape = brushShapeSelect.value;
+  brushIndicator.geometry.dispose();
+  brushIndicator.geometry = createBrushOutline( brushShape, brushRadius );
+} );
+
+function createBrushOutline( shape, radius ) {
+  const points = [];
+  if ( shape === 'square' ) {
+    points.push(
+      new THREE.Vector3( -radius, -radius, 0 ),
+      new THREE.Vector3( radius, -radius, 0 ),
+      new THREE.Vector3( radius, radius, 0 ),
+      new THREE.Vector3( -radius, radius, 0 ),
+    );
+  } else if ( shape === 'triangle' ) {
+    points.push(
+      new THREE.Vector3( 0, radius, 0 ),
+      new THREE.Vector3( Math.sqrt( 3 ) * radius / 2, -radius / 2, 0 ),
+      new THREE.Vector3( -Math.sqrt( 3 ) * radius / 2, -radius / 2, 0 ),
+    );
+  } else {
+    const verticalRadius = shape === 'oval' ? radius * 0.65 : radius;
+    for ( let index = 0; index < 48; index++ ) {
+      const angle = index / 48 * Math.PI * 2;
+      points.push( new THREE.Vector3(
+        Math.cos( angle ) * radius,
+        Math.sin( angle ) * verticalRadius,
+        0,
+      ) );
+    }
+  }
+  return new THREE.BufferGeometry().setFromPoints( points );
+}
 
 sculptStrengthSlider.addEventListener( 'input', () => {
   sculptStrength = Number( sculptStrengthSlider.value );
@@ -384,17 +414,17 @@ function applyStroke( mesh, samples, movement ) {
   if ( movement === 0 || !samples.length ) return;
 
   const position = mesh.geometry.getAttribute( 'position' );
-  const radiusSquared = brushRadius * brushRadius;
   const vertex = new THREE.Vector3();
 
   for ( let i = 0; i < position.count; i++ ) {
     vertex.fromBufferAttribute( position, i );
-    let closestDistanceSquared = radiusSquared;
+    let closestDistanceSquared = Infinity;
     let closestNormal = null;
 
     for ( const sample of samples ) {
       const distanceSquared = vertex.distanceToSquared( sample.point );
-      if ( distanceSquared < closestDistanceSquared ) {
+      if ( distanceSquared < closestDistanceSquared
+        && isPointInsideBrush( vertex, [ sample ], brushRadius, brushShape ) ) {
         closestDistanceSquared = distanceSquared;
         closestNormal = sample.normal;
       }
@@ -414,6 +444,25 @@ function applyStroke( mesh, samples, movement ) {
   mesh.geometry.computeBoundingSphere();
 }
 
+function applyErase( mesh, samples ) {
+  const split = splitGeometryByBrush( mesh.geometry, samples, brushRadius, brushShape );
+  if ( !split ) return false;
+
+  const previousGeometry = mesh.geometry;
+  split.selectedGeometry.dispose();
+  if ( split.remainingGeometry ) {
+    mesh.geometry = split.remainingGeometry;
+    mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingSphere();
+  } else {
+    mesh.parent?.remove( mesh );
+    if ( mesh === model ) defaultModelAvailable = false;
+  }
+  previousGeometry.dispose();
+  setStatus( 'Mesh faces erased.' );
+  return true;
+}
+
 function updateBrushIndicator( intersection ) {
   if ( !intersection?.face ) {
     brushIndicator.visible = false;
@@ -424,7 +473,14 @@ function updateBrushIndicator( intersection ) {
   const normalMatrix = new THREE.Matrix3().getNormalMatrix( mesh.matrixWorld );
   const normal = intersection.face.normal.clone().applyMatrix3( normalMatrix ).normalize();
   brushIndicator.position.copy( intersection.point ).addScaledVector( normal, 0.01 );
-  brushIndicator.quaternion.setFromUnitVectors( new THREE.Vector3( 0, 0, 1 ), normal );
+  const axis = Math.abs( normal.y ) < 0.9
+    ? new THREE.Vector3( 0, 1, 0 )
+    : new THREE.Vector3( 1, 0, 0 );
+  const tangentX = new THREE.Vector3().crossVectors( axis, normal ).normalize();
+  const tangentY = new THREE.Vector3().crossVectors( normal, tangentX ).normalize();
+  brushIndicator.quaternion.setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis( tangentX, tangentY, normal ),
+  );
   brushIndicator.visible = true;
 }
 
@@ -434,7 +490,7 @@ function setBrushMode( mode ) {
   boreBrushButton.setAttribute( 'aria-pressed', String( mode === 'bore' ) );
   eraseBrushButton.setAttribute( 'aria-pressed', String( mode === 'erase' ) );
   selectBrushButton.setAttribute( 'aria-pressed', String( mode === 'select' ) );
-  if ( mode === 'erase' ) setStatus( 'Click a model to delete it.' );
+  if ( mode === 'erase' ) setStatus( 'Drag over a model to erase faces with the selected brush.' );
   if ( mode === 'select' ) setStatus( 'Brush over a model to detach a chunk, then drag the chunk to move it.' );
 }
 
@@ -500,9 +556,13 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
   if ( !intersection ) return;
 
   if ( brushMode === 'erase' ) {
-    if ( intersection.object === model ) defaultModelAvailable = false;
-    intersection.object.parent?.remove( intersection.object );
-    setStatus( 'Model deleted.' );
+    sculpting = true;
+    activeStrokeMesh = intersection.object;
+    lastStrokePoint = getStrokePoint( intersection, event.clientX, event.clientY );
+    applyErase( activeStrokeMesh, [ lastStrokePoint ] );
+    controls.enabled = false;
+    renderer.domElement.style.cursor = 'grabbing';
+    renderer.domElement.setPointerCapture( event.pointerId );
     return;
   }
 
@@ -523,7 +583,7 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
 
     selecting = true;
     selectionMesh = intersection.object;
-    selectionPoints = [ selectionMesh.worldToLocal( intersection.point.clone() ) ];
+    selectionPoints = [ getStrokePoint( intersection, event.clientX, event.clientY ) ];
     controls.enabled = false;
     renderer.domElement.style.cursor = 'crosshair';
     renderer.domElement.setPointerCapture( event.pointerId );
@@ -531,6 +591,7 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
   }
 
   sculpting = true;
+  activeStrokeMesh = intersection.object;
   lastStrokePoint = getStrokePoint( intersection, event.clientX, event.clientY );
   controls.enabled = false;
   renderer.domElement.style.cursor = 'grabbing';
@@ -540,7 +601,9 @@ renderer.domElement.addEventListener( 'pointerdown', event => {
 renderer.domElement.addEventListener( 'pointermove', event => {
   const intersection = selecting
     ? getIntersectionAt( event.clientX, event.clientY, selectionMesh )
-    : getIntersection( event );
+    : activeStrokeMesh?.parent
+      ? getIntersectionAt( event.clientX, event.clientY, activeStrokeMesh )
+      : activeStrokeMesh ? null : getIntersection( event );
   updateBrushIndicator( intersection );
   if ( movingChunk ) {
     const bounds = renderer.domElement.getBoundingClientRect();
@@ -557,10 +620,10 @@ renderer.domElement.addEventListener( 'pointermove', event => {
   }
   if ( selecting ) {
     if ( intersection?.object === selectionMesh ) {
-      const localPoint = selectionMesh.worldToLocal( intersection.point.clone() );
+      const currentStrokePoint = getStrokePoint( intersection, event.clientX, event.clientY );
       const previousPoint = selectionPoints[ selectionPoints.length - 1 ];
-      if ( previousPoint.distanceTo( localPoint ) >= brushRadius * 0.3 ) {
-        selectionPoints.push( localPoint );
+      if ( previousPoint.point.distanceTo( currentStrokePoint.point ) >= brushRadius * 0.3 ) {
+        selectionPoints.push( currentStrokePoint );
       }
     }
     return;
@@ -578,7 +641,8 @@ renderer.domElement.addEventListener( 'pointermove', event => {
 
   const mesh = currentStrokePoint.mesh;
   if ( previousStrokePoint?.mesh !== mesh ) {
-    applyStroke( mesh, [ currentStrokePoint ], movement );
+    if ( brushMode === 'erase' ) applyErase( mesh, [ currentStrokePoint ] );
+    else applyStroke( mesh, [ currentStrokePoint ], movement );
     return;
   }
 
@@ -605,33 +669,28 @@ renderer.domElement.addEventListener( 'pointermove', event => {
     }
   }
 
-  applyStroke( mesh, samples, movement );
+  if ( brushMode === 'erase' ) applyErase( mesh, samples );
+  else applyStroke( mesh, samples, movement );
 } );
 
 function stopSculpting( event ) {
   if ( !sculpting && !selecting && !movingChunk ) return;
 
   sculpting = false;
+  activeStrokeMesh = null;
   lastStrokePoint = null;
   controls.enabled = true;
   renderer.domElement.style.cursor = 'grab';
   if ( selecting ) {
     selecting = false;
     if ( selectionMesh.parent ) {
-      const split = splitGeometryByBrush( selectionMesh.geometry, selectionPoints, brushRadius );
+      const split = splitGeometryByBrush( selectionMesh.geometry, selectionPoints, brushRadius, brushShape );
       if ( split ) {
         const chunk = selectionMesh.clone( false );
         chunk.geometry = split.selectedGeometry;
         chunk.material = Array.isArray( selectionMesh.material )
           ? selectionMesh.material.map( material => material.clone() )
           : selectionMesh.material.clone();
-        const highlight = material => {
-          if ( material.emissive) material.emissive.set( 0x315b3f );
-          return material;
-        };
-        chunk.material = Array.isArray( chunk.material )
-          ? chunk.material.map( highlight )
-          : highlight( chunk.material );
         chunk.userData = { ...selectionMesh.userData, detachedChunk: true };
         chunk.name = `${selectionMesh.name || 'Model'} chunk`;
         selectionMesh.parent.add( chunk );

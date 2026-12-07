@@ -1,5 +1,57 @@
 import * as THREE from 'three';
 
+export function clearLegacyChunkSelectionTint( object ) {
+  if ( !object.isMesh || !object.userData.detachedChunk ) return;
+  const materials = Array.isArray( object.material ) ? object.material : [ object.material ];
+  for ( const material of materials ) {
+    if ( material.emissive?.getHex() === 0x315b3f ) material.emissive.set( 0x000000 );
+  }
+}
+
+function getBrushPlanePoint( point, sample, radius, shape ) {
+  const normal = ( sample.normal || new THREE.Vector3( 0, 0, 1 ) ).clone().normalize();
+  const axis = Math.abs( normal.y ) < 0.9
+    ? new THREE.Vector3( 0, 1, 0 )
+    : new THREE.Vector3( 1, 0, 0 );
+  const tangentX = new THREE.Vector3().crossVectors( axis, normal ).normalize();
+  const tangentY = new THREE.Vector3().crossVectors( normal, tangentX ).normalize();
+  const delta = point.clone().sub( sample.point || sample );
+  if ( Math.abs( delta.dot( normal ) ) > radius ) return null;
+
+  const x = delta.dot( tangentX );
+  const y = delta.dot( tangentY );
+  if ( shape === 'square' ) {
+    return Math.abs( x ) <= radius && Math.abs( y ) <= radius;
+  }
+  if ( shape === 'oval' ) {
+    return ( x * x ) / ( radius * radius )
+      + ( y * y ) / ( radius * radius * 0.4225 ) <= 1;
+  }
+  if ( shape === 'triangle' ) {
+    const vertices = [
+      new THREE.Vector2( 0, radius ),
+      new THREE.Vector2( -Math.sqrt( 3 ) * radius / 2, -radius / 2 ),
+      new THREE.Vector2( Math.sqrt( 3 ) * radius / 2, -radius / 2 ),
+    ];
+    const testPoint = new THREE.Vector2( x, y );
+    let inside = false;
+    for ( let i = 0, j = vertices.length - 1; i < vertices.length; j = i++ ) {
+      const current = vertices[ i ];
+      const previous = vertices[ j ];
+      if ( ( current.y > y ) !== ( previous.y > y )
+        && x < ( previous.x - current.x ) * ( y - current.y ) / ( previous.y - current.y ) + current.x ) {
+        inside = !inside;
+      }
+    }
+    return inside || vertices.some( vertex => vertex.distanceTo( testPoint ) <= 1e-8 );
+  }
+  return x * x + y * y <= radius * radius;
+}
+
+export function isPointInsideBrush( point, samples, radius, shape = 'circle' ) {
+  return samples.some( sample => getBrushPlanePoint( point, sample, radius, shape ) );
+}
+
 function createGeometry( geometry, triangles ) {
   const result = new THREE.BufferGeometry();
   const attributes = Object.entries( geometry.attributes );
@@ -174,7 +226,7 @@ function createCapTriangles( geometry, triangles ) {
   return caps;
 }
 
-export function splitGeometryByBrush( geometry, samples, radius ) {
+export function splitGeometryByBrush( geometry, samples, radius, shape = 'circle' ) {
   const position = geometry.getAttribute( 'position' );
   if ( !position || !samples.length || radius <= 0 ) return null;
 
@@ -187,7 +239,6 @@ export function splitGeometryByBrush( geometry, samples, radius ) {
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
   const center = new THREE.Vector3();
-  const radiusSquared = radius * radius;
 
   for ( let triangleIndex = 0; triangleIndex < triangleCount; triangleIndex++ ) {
     const offset = triangleIndex * 3;
@@ -201,7 +252,7 @@ export function splitGeometryByBrush( geometry, samples, radius ) {
       vertices,
       materialIndex: geometry.groups.find( group => offset >= group.start && offset < group.start + group.count )?.materialIndex ?? 0,
     };
-    if ( samples.some( sample => center.distanceToSquared( sample ) <= radiusSquared ) ) selected.push( triangle );
+    if ( isPointInsideBrush( center, samples, radius, shape ) ) selected.push( triangle );
     else remaining.push( triangle );
   }
 

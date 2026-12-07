@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { clearLegacyChunkSelectionTint } from './modeller-geometry.js';
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera( 75, window.innerWidth / window.innerHeight, 0.1, 1000 );
@@ -245,6 +246,7 @@ async function readJsonResponse( response ) {
 
 function createAssetThumbnail( sceneData ) {
   const assetScene = new THREE.ObjectLoader().parse( sceneData );
+  assetScene.traverse( clearLegacyChunkSelectionTint );
   const previewScene = new THREE.Scene();
   previewScene.background = new THREE.Color( 0xf7f8f2 );
   const previewKeyLight = new THREE.DirectionalLight( 0xffffff, 2 );
@@ -294,6 +296,7 @@ function createAssetThumbnail( sceneData ) {
 function addAssetToScene( asset, clientX = window.innerWidth / 2, clientY = window.innerHeight / 2 ) {
   try {
     const loadedScene = new THREE.ObjectLoader().parse( asset.scene );
+    loadedScene.traverse( clearLegacyChunkSelectionTint );
     const modelGroup = new THREE.Group();
     for ( const child of loadedScene.children ) {
       if ( child.isLight || child.isCamera ) continue;

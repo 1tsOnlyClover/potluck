@@ -20,6 +20,17 @@
     font-weight: 700;
 }
 
+.brush-settings select {
+    width: 100%;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--green);
+    border-radius: 0.65rem;
+    color: var(--green);
+    background: var(--light-green);
+    font: inherit;
+    pointer-events: auto;
+}
+
 .brush-settings output {
     margin-left: 0.35rem;
     font-variant-numeric: tabular-nums;
