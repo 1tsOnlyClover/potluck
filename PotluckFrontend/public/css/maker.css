@@ -40,10 +40,6 @@
     pointer-events: auto;
 }
 
-.maker-page .site-nav-greeting {
-    margin-left: auto;
-}
-
 .maker-page .mini-title,
 .maker-page .asset-title {
     max-width: min(70vw, 24rem);

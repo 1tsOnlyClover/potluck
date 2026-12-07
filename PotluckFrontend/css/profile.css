@@ -1,6 +1,6 @@
 .profile-container {
     width: min(100% - 2rem, 38rem);
-    margin: 4rem auto;
+    margin: 6rem auto 4rem;
     padding: clamp(1.5rem, 5vw, 3rem);
     border-radius: 1.5rem;
     background: var(--light-green);

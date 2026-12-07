@@ -4,10 +4,12 @@
   <a href="/modeller" data-requires-login>Create an Asset</a>
   <a href="/profile" data-requires-login>Profile</a>
   <% if (isLoggedIn) { %>
-    <span class="site-nav-greeting">Hi, <%= userName %></span>
-    <form action="/logout" method="post" class="site-nav-logout">
-      <button type="submit">Log out</button>
-    </form>
+    <div class="site-nav-user">
+      <span class="site-nav-greeting">Hi, <%= userName %></span>
+      <form action="/logout" method="post" class="site-nav-logout">
+        <button type="submit">Log out</button>
+      </form>
+    </div>
   <% } else { %>
     <a href="/login">Log in</a>
     <a href="/signup">Sign up</a>
