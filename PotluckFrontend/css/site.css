@@ -101,11 +101,13 @@ textarea {
 }
 
 .site-nav-greeting {
+    margin-left: auto;
     font-weight: 700;
 }
 
 .site-nav-user {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
     margin-left: auto;
