@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   clearLegacyChunkSelectionTint,
+  createBrushWeight,
   isPointInsideBrush,
   splitGeometryByBrush,
 } from './modeller-geometry.js';
@@ -403,8 +404,8 @@ function getStrokeMovement( event, intersection ) {
   const worldUnitsPerPixel = 2 * distanceToCamera
     * Math.tan( THREE.MathUtils.degToRad( camera.fov / 2 ) )
     / renderer.domElement.clientHeight;
-  const movement = pixelMovement * worldUnitsPerPixel * sculptStrength;
-  const maxMovementPerEvent = brushRadius * 0.25;
+  const movement = pixelMovement * worldUnitsPerPixel * sculptStrength * 0.25;
+  const maxMovementPerEvent = brushRadius * 0.06;
 
   return Math.min( movement, maxMovementPerEvent )
     * ( brushMode === 'bore' ? -1 : 1 );
@@ -414,28 +415,23 @@ function applyStroke( mesh, samples, movement ) {
   if ( movement === 0 || !samples.length ) return;
 
   const position = mesh.geometry.getAttribute( 'position' );
+  const normals = mesh.geometry.getAttribute( 'normal' );
+  const brushWeights = samples.map( sample => createBrushWeight( sample, brushRadius, brushShape ) );
   const vertex = new THREE.Vector3();
+  const vertexNormal = new THREE.Vector3();
 
   for ( let i = 0; i < position.count; i++ ) {
     vertex.fromBufferAttribute( position, i );
-    let closestDistanceSquared = Infinity;
-    let closestNormal = null;
+    let influence = 0;
 
-    for ( const sample of samples ) {
-      const distanceSquared = vertex.distanceToSquared( sample.point );
-      if ( distanceSquared < closestDistanceSquared
-        && isPointInsideBrush( vertex, [ sample ], brushRadius, brushShape ) ) {
-        closestDistanceSquared = distanceSquared;
-        closestNormal = sample.normal;
-      }
+    for ( const brushWeight of brushWeights ) {
+      influence = Math.max( influence, brushWeight( vertex ) );
     }
 
-    if ( !closestNormal ) continue;
-
-    const falloff = 1 - Math.sqrt( closestDistanceSquared ) / brushRadius;
-    const smoothFalloff = falloff * falloff * ( 3 - 2 * falloff );
-    const influence = smoothFalloff * movement;
-    vertex.addScaledVector( closestNormal, influence );
+    if ( influence === 0 ) continue;
+    if ( normals ) vertexNormal.fromBufferAttribute( normals, i ).normalize();
+    else vertexNormal.copy( samples[ 0 ].normal );
+    vertex.addScaledVector( vertexNormal, influence * movement );
     position.setXYZ( i, vertex.x, vertex.y, vertex.z );
   }
 

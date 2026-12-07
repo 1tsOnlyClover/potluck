@@ -48,6 +48,74 @@ function getBrushPlanePoint( point, sample, radius, shape ) {
   return x * x + y * y <= radius * radius;
 }
 
+export function createBrushWeight( sample, radius, shape = 'circle' ) {
+  if ( radius <= 0 ) return () => 0;
+  const normal = ( sample.normal || new THREE.Vector3( 0, 0, 1 ) ).clone().normalize();
+  const axis = Math.abs( normal.y ) < 0.9
+    ? new THREE.Vector3( 0, 1, 0 )
+    : new THREE.Vector3( 1, 0, 0 );
+  const tangentX = new THREE.Vector3().crossVectors( axis, normal ).normalize();
+  const tangentY = new THREE.Vector3().crossVectors( normal, tangentX ).normalize();
+  const origin = sample.point || sample;
+  const triangle = [
+    [ 0, 1 ],
+    [ -Math.sqrt( 3 ) / 2, -0.5 ],
+    [ Math.sqrt( 3 ) / 2, -0.5 ],
+  ];
+
+  return point => {
+    const dx = point.x - origin.x;
+    const dy = point.y - origin.y;
+    const dz = point.z - origin.z;
+    const x = ( dx * tangentX.x + dy * tangentX.y + dz * tangentX.z ) / radius;
+    const y = ( dx * tangentY.x + dy * tangentY.y + dz * tangentY.z ) / radius;
+    const depth = ( dx * normal.x + dy * normal.y + dz * normal.z ) / radius;
+    let distance;
+
+    if ( shape === 'square' ) {
+      distance = Math.max( Math.abs( x ), Math.abs( y ), Math.abs( depth ) );
+    } else if ( shape === 'oval' ) {
+      distance = Math.sqrt( x * x + y * y / 0.4225 + depth * depth );
+    } else if ( shape === 'triangle' ) {
+      let inside = false;
+      let edgeDistance = Infinity;
+      for ( let i = 0, j = triangle.length - 1; i < triangle.length; j = i++ ) {
+        const [ currentX, currentY ] = triangle[ i ];
+        const [ previousX, previousY ] = triangle[ j ];
+        if ( ( currentY > y ) !== ( previousY > y )
+          && x < ( previousX - currentX ) * ( y - currentY ) / ( previousY - currentY ) + currentX ) {
+          inside = !inside;
+        }
+        const edgeX = currentX - previousX;
+        const edgeY = currentY - previousY;
+        const edgeLengthSquared = edgeX * edgeX + edgeY * edgeY;
+        const projection = THREE.MathUtils.clamp(
+          ( ( x - previousX ) * edgeX + ( y - previousY ) * edgeY ) / edgeLengthSquared,
+          0,
+          1,
+        );
+        edgeDistance = Math.min( edgeDistance, Math.hypot(
+          x - previousX - projection * edgeX,
+          y - previousY - projection * edgeY,
+        ) );
+      }
+      if ( !inside ) return 0;
+      distance = Math.max( Math.abs( depth ), 1 - edgeDistance / 0.5 );
+    } else {
+      distance = Math.sqrt( x * x + y * y + depth * depth );
+    }
+
+    if ( distance >= 1 ) return 0;
+    const smoothDistance = distance * distance * distance
+      * ( distance * ( distance * 6 - 15 ) + 10 );
+    return 1 - smoothDistance;
+  };
+}
+
+export function getBrushWeight( point, sample, radius, shape = 'circle' ) {
+  return createBrushWeight( sample, radius, shape )( point );
+}
+
 export function isPointInsideBrush( point, samples, radius, shape = 'circle' ) {
   return samples.some( sample => getBrushPlanePoint( point, sample, radius, shape ) );
 }

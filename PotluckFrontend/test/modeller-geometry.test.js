@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import {
   clearLegacyChunkSelectionTint,
+  getBrushWeight,
   isPointInsideBrush,
   splitGeometryByBrush,
 } from '../js/modeller-geometry.js';
@@ -74,6 +75,25 @@ test('supports circle, square, triangle, and oval brush footprints', () => {
   assert.equal( isPointInsideBrush( point( 0, -0.8 ), [ sample ], 1, 'triangle' ), false );
   assert.equal( isPointInsideBrush( point( 0, 0.7 ), [ sample ], 1, 'oval' ), false );
   assert.equal( isPointInsideBrush( point( 0, 0, 1.1 ), [ sample ], 1, 'square' ), false );
+});
+
+test('sculpt brush weight fades smoothly to zero at a circular edge', () => {
+  const sample = {
+    point: new THREE.Vector3(),
+    normal: new THREE.Vector3( 0, 0, 1 ),
+  };
+  const weightAt = ( x, y = 0 ) => getBrushWeight(
+    new THREE.Vector3( x, y, 0 ),
+    sample,
+    1,
+    'circle',
+  );
+
+  assert.equal( weightAt( 0 ), 1 );
+  assert.ok( weightAt( 0.25 ) < 1 && weightAt( 0.25 ) > 0 );
+  assert.ok( weightAt( 0.5 ) < weightAt( 0.25 ) );
+  assert.equal( weightAt( 1 ), 0 );
+  assert.equal( weightAt( 0.8, 0.8 ), 0 );
 });
 
 test('brush erasing leaves only the closed remainder of the mesh', () => {
